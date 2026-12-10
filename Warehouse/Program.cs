@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace Warehouse
 {
@@ -10,11 +11,14 @@ namespace Warehouse
         public int Quantity { get; set; }                // Количество на складе
         public decimal Price { get; set; }               // Цена за единицу
 
+        /// <summary>Общая стоимость данного товара (количество × цена).</summary>
+        public decimal TotalCost => Quantity * Price;
+
         public override string ToString()
             => $"{Name,-20} {Quantity,6} шт. {Price,10:F2} руб.";
     }
 
-    /// <summary>Склад: хранение товаров в List<Product> (без базы данных).</summary>
+    /// <summary>Склад: хранение товаров в List&lt;Product&gt; (без базы данных).</summary>
     public class Storage
     {
         private readonly List<Product> _products = new List<Product>();
@@ -37,7 +41,7 @@ namespace Warehouse
             else
             {
                 _products.Add(product);
-                Console.WriteLine($"Товар \"{product.Name}\" добавлен.");
+                Console.WriteLine($"Товар \"{product.Name}\" добавлен на склад.");
             }
         }
 
@@ -47,20 +51,43 @@ namespace Warehouse
             Product? product = Find(name);
             if (product == null)
             {
-                Console.WriteLine($"Товар \"{name}\" не найден.");
+                Console.WriteLine($"Товар \"{name}\" не найден на складе.");
                 return false;
             }
 
             int newQuantity = product.Quantity + delta;
             if (newQuantity < 0)
             {
-                Console.WriteLine($"Недостаточно товара: на складе {product.Quantity}, списать хотят {-delta}.");
+                Console.WriteLine($"Недостаточно товара \"{name}\": на складе {product.Quantity} шт., хотят списать {-delta} шт.");
                 return false;
             }
 
             product.Quantity = newQuantity;
-            Console.WriteLine($"Товар \"{product.Name}\": количество изменено на {newQuantity}.");
+            Console.WriteLine($"Товар \"{product.Name}\": новое количество — {newQuantity} шт.");
             return true;
+        }
+
+        /// <summary>Удалить товар по названию.</summary>
+        public bool Remove(string name)
+        {
+            Product? product = Find(name);
+            if (product == null)
+            {
+                Console.WriteLine($"Товар \"{name}\" не найден на складе.");
+                return false;
+            }
+
+            _products.Remove(product);
+            Console.WriteLine($"Товар \"{product.Name}\" удалён со склада.");
+            return true;
+        }
+
+        /// <summary>Поиск товаров по части названия (регистронезависимо).</summary>
+        public List<Product> Search(string query)
+        {
+            return _products
+                .Where(p => p.Name.Contains(query, StringComparison.OrdinalIgnoreCase))
+                .ToList();
         }
     }
 
@@ -80,11 +107,15 @@ namespace Warehouse
 
                 switch (key)
                 {
-                    case "1": AddProduct(); break;       // Добавление товара
-                    case "2": ChangeQuantity(); break;   // Изменение количества
-                    case "3": ShowRemains(); break;      // Просмотр остатков
-                    case "0": Console.WriteLine("Пока!"); return;
-                    default: Console.WriteLine("Нет такого пункта, выберите 1, 2, 3 или 0."); break;
+                    case "1": AddProduct(); break;          // Функция 1: Добавление товара
+                    case "2": ChangeQuantity(); break;      // Функция 2: Изменение количества (приход/расход)
+                    case "3": ShowRemains(); break;         // Функция 3: Просмотр остатков
+                    case "0":
+                        Console.WriteLine("Завершение работы. Пока!");
+                        return;
+                    default:
+                        Console.WriteLine("Нет такого пункта меню. Выберите 1, 2, 3 или 0.");
+                        break;
                 }
                 Console.WriteLine();
             }
@@ -92,69 +123,141 @@ namespace Warehouse
 
         private static void PrintMenu()
         {
-            Console.WriteLine("===== СКЛАДСКОЙ УЧЁТ =====");
-            Console.WriteLine("1. Добавить товар");
-            Console.WriteLine("2. Изменить количество");
-            Console.WriteLine("3. Просмотр остатков");
+            Console.WriteLine("=============================");
+            Console.WriteLine("       СКЛАДСКОЙ УЧЁТ       ");
+            Console.WriteLine("=============================");
+            Console.WriteLine("1. Добавить товар на склад");
+            Console.WriteLine("2. Изменить количество (приход / расход)");
+            Console.WriteLine("3. Просмотр остатков на складе");
             Console.WriteLine("0. Выход");
-            Console.Write("Выбор: ");
+            Console.WriteLine("-----------------------------");
+            Console.Write("Ваш выбор: ");
         }
 
-        // Пункт 1: добавление товара
+        // ============================
+        // Функция 1: Добавление товара
+        // ============================
         private static void AddProduct()
         {
-            Console.Write("Название товара: ");
-            string name = Console.ReadLine()?.Trim() ?? string.Empty;
-            if (string.IsNullOrEmpty(name)) { Console.WriteLine("Название не может быть пустым."); return; }
+            Console.WriteLine("--- Добавление товара ---");
 
-            int quantity = ReadInt("Количество: ");
-            if (quantity <= 0) { Console.WriteLine("Количество должно быть больше нуля."); return; }
+            string name = ReadNonEmptyString("Название товара: ");
+            if (name == null) return;
 
-            decimal price = ReadDecimal("Цена за единицу: ");
-            if (price < 0) { Console.WriteLine("Цена не может быть отрицательной."); return; }
+            int quantity = ReadPositiveInt("Количество (шт): ");
+            if (quantity <= 0) return;
+
+            decimal price = ReadNonNegativeDecimal("Цена за единицу (руб): ");
+            if (price < 0) return;
 
             Storage.Add(new Product { Name = name, Quantity = quantity, Price = price });
         }
 
-        // Пункт 2: изменение количества
+        // ============================================
+        // Функция 2: Изменение количества (приход/расход)
+        // ============================================
         private static void ChangeQuantity()
         {
-            Console.Write("Название товара: ");
-            string name = Console.ReadLine()?.Trim() ?? string.Empty;
-            if (string.IsNullOrEmpty(name)) { Console.WriteLine("Название не может быть пустым."); return; }
+            Console.WriteLine("--- Изменение количества ---");
 
-            Console.WriteLine("Введите число: со знаком + (приход) или - (расход), например 5 или -3");
-            int delta = ReadInt("Изменение: ");
-            if (delta == 0) { Console.WriteLine("Нужно ненулевое число."); return; }
+            string name = ReadNonEmptyString("Название товара: ");
+            if (name == null) return;
+
+            Console.WriteLine("Введите число: положительное — приход, отрицательное — расход.");
+            Console.WriteLine("Например: 10 (приход 10 шт.) или -5 (расход 5 шт.)");
+
+            int delta = ReadNonZeroInt("Изменение количества: ");
+            if (delta == 0) return;
 
             Storage.ChangeQuantity(name, delta);
         }
 
-        // Пункт 3: просмотр остатков
+        // ==============================
+        // Функция 3: Просмотр остатков
+        // ==============================
         private static void ShowRemains()
         {
-            if (Storage.All.Count == 0) { Console.WriteLine("Склад пуст."); return; }
+            Console.WriteLine("--- Остатки на складе ---");
 
-            Console.WriteLine($"{"Товар",-20} {"Кол-во",8} {"Цена",12}");
-            Console.WriteLine(new string('-', 44));
-            foreach (Product p in Storage.All) Console.WriteLine(p);
-            Console.WriteLine(new string('-', 44));
+            if (Storage.All.Count == 0)
+            {
+                Console.WriteLine("Склад пуст. Добавьте товары.");
+                return;
+            }
+
+            Console.WriteLine($"{"Товар",-20} {"Кол-во",8} {"Цена",12} {"Сумма",14}");
+            Console.WriteLine(new string('-', 58));
+
+            decimal totalSum = 0;
+            int totalItems = 0;
+
+            foreach (Product p in Storage.All)
+            {
+                Console.WriteLine(p);
+                totalSum += p.TotalCost;
+                totalItems += p.Quantity;
+            }
+
+            Console.WriteLine(new string('-', 58));
             Console.WriteLine($"Всего позиций: {Storage.All.Count}");
+            Console.WriteLine($"Общее кол-во:  {totalItems} шт.");
+            Console.WriteLine($"Общая стоимость: {totalSum:F2} руб.");
         }
 
-        // Вспомогательный ввод с проверкой
-        private static int ReadInt(string prompt)
+        // ============================
+        // Вспомогательные методы ввода
+        // ============================
+
+        /// <summary>Считывает непустую строку. Возвращает null при пустом вводе.</summary>
+        private static string? ReadNonEmptyString(string prompt)
         {
-            Console.Write(prompt);
-            string? input = Console.ReadLine();
-            return int.TryParse(input, out int value) ? value : 0;
+            while (true)
+            {
+                Console.Write(prompt);
+                string? input = Console.ReadLine()?.Trim();
+                if (!string.IsNullOrEmpty(input))
+                    return input;
+                Console.WriteLine("Ошибка: значение не может быть пустым. Попробуйте снова.");
+            }
         }
 
-        private static decimal ReadDecimal(string prompt)
+        /// <summary>Считывает целое положительное число. Возвращает 0 при ошибке.</summary>
+        private static int ReadPositiveInt(string prompt)
         {
-            Console.Write(prompt);
-            string? input = Console.ReadLine();
-            return decimal.TryParse(input, out decimal value) ? value : -1;
+            while (true)
+            {
+                Console.Write(prompt);
+                string? input = Console.ReadLine()?.Trim();
+                if (int.TryParse(input, out int value) && value > 0)
+                    return value;
+                Console.WriteLine("Ошибка: введите целое число больше нуля.");
+            }
+        }
+
+        /// <summary>Считывает целое ненулевое число. Возвращает 0 при ошибке.</summary>
+        private static int ReadNonZeroInt(string prompt)
+        {
+            while (true)
+            {
+                Console.Write(prompt);
+                string? input = Console.ReadLine()?.Trim();
+                if (int.TryParse(input, out int value) && value != 0)
+                    return value;
+                Console.WriteLine("Ошибка: введите целое число, не равное нулю.");
+            }
+        }
+
+        /// <summary>Считывает неотрицательное десятичное число. Возвращает -1 при ошибке.</summary>
+        private static decimal ReadNonNegativeDecimal(string prompt)
+        {
+            while (true)
+            {
+                Console.Write(prompt);
+                string? input = Console.ReadLine()?.Trim();
+                if (decimal.TryParse(input, out decimal value) && value >= 0)
+                    return value;
+                Console.WriteLine("Ошибка: введите число >= 0.");
+            }
         }
     }
 }
